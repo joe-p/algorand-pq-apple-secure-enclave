@@ -5,14 +5,12 @@ import Security
 
 enum EnclaveKeyStore {
     private static let service = "net.joe-p.algorand-apple-mldsa.EnclaveMLDSADemo"
-    private static let account = "SecureEnclave.MLDSA65"
+    static let primaryAccount = "SecureEnclave.MLDSA65"
+    static let secondaryAccount = "SecureEnclave.MLDSA65.2"
 
-    static func loadOrCreate() throws -> (
-        handle: SecureEnclave.MLDSA65.PrivateKey,
-        created: Bool
-    ) {
+    static func makeAuthenticationContext() throws -> LAContext {
         let context = LAContext()
-        context.localizedReason = "Unlock the Algorand ML-DSA demo key"
+        context.localizedReason = "Unlock the Algorand ML-DSA demo keys"
         // Prevent cross-run reuse; the same context can still be reused within this run.
         context.touchIDAuthenticationAllowableReuseDuration = 0
 
@@ -21,9 +19,15 @@ enum EnclaveKeyStore {
             let reason = policyError?.localizedDescription ?? "no biometry or passcode is available"
             throw DemoError("User authentication is unavailable: \(reason)")
         }
+        return context
+    }
 
+    static func loadOrCreate(
+        account: String,
+        context: LAContext
+    ) throws -> (handle: SecureEnclave.MLDSA65.PrivateKey, created: Bool) {
         let access = try makeAccessControl()
-        if let savedData = try readKeyData(context: context) {
+        if let savedData = try readKeyData(account: account, context: context) {
             let handle = try SecureEnclave.MLDSA65.PrivateKey(
                 dataRepresentation: savedData,
                 authenticationContext: context
@@ -35,7 +39,7 @@ enum EnclaveKeyStore {
             accessControl: access,
             authenticationContext: context
         )
-        try writeKeyData(handle.dataRepresentation)
+        try writeKeyData(account: account, handle.dataRepresentation)
         return (handle, true)
     }
 
@@ -52,7 +56,7 @@ enum EnclaveKeyStore {
         return access
     }
 
-    private static func readKeyData(context: LAContext) throws -> Data? {
+    private static func readKeyData(account: String, context: LAContext) throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -76,14 +80,14 @@ enum EnclaveKeyStore {
         return data
     }
 
-    private static func writeKeyData(_ data: Data) throws {
+    private static func writeKeyData(account: String, _ data: Data) throws {
         // The opaque blob retains the Secure Enclave ACL. A second Keychain ACL would
         // require extra entitlements for this command-line target and cause another prompt.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecAttrLabel as String: "Algorand ML-DSA demo key",
+            kSecAttrLabel as String: "Algorand ML-DSA demo key (\(account))",
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             kSecValueData as String: data,
         ]

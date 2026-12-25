@@ -22,19 +22,32 @@ private func runDemo() async throws {
         throw DemoError("Secure Enclave is not available on this Mac")
     }
     logEvent("Secure Enclave: available")
-    logEvent("Loading or creating the Keychain key...")
 
-    let (handle, created) = try EnclaveKeyStore.loadOrCreate()
-    let publicKey = handle.publicKey
-    let publicKeyBytes = [UInt8](publicKey.rawRepresentation)
-    let (salt, sender) = try canonicalAddressSalt(
-        scheme: .mlDsa65,
-        publicKey: publicKeyBytes
+    let context = try EnclaveKeyStore.makeAuthenticationContext()
+    logEvent("Loading or creating two device keys...")
+    let (handle1, created1) = try EnclaveKeyStore.loadOrCreate(
+        account: EnclaveKeyStore.primaryAccount,
+        context: context
     )
-    logEvent("Scheme: \(SigScheme.mlDsa65) (ML-DSA-65)")
-    logEvent("Key: \(created ? "created and saved" : "reused") (Keychain, userPresence)")
-    logEvent("Address: \(sender)")
-    logEvent("Salt: \(salt)")
+    let (handle2, created2) = try EnclaveKeyStore.loadOrCreate(
+        account: EnclaveKeyStore.secondaryAccount,
+        context: context
+    )
+    let publicKey1 = handle1.publicKey
+    let publicKey2 = handle2.publicKey
+    let publicKeyBytes1 = [UInt8](publicKey1.rawRepresentation)
+    let publicKeyBytes2 = [UInt8](publicKey2.rawRepresentation)
+    guard publicKeyBytes1 != publicKeyBytes2 else {
+        throw DemoError("The two device keys must be different")
+    }
+    let (salt, fundingSender) = try canonicalAddressSalt(
+        scheme: .mlDsa65,
+        publicKey: publicKeyBytes1
+    )
+    logEvent("Key 1: \(created1 ? "created and saved" : "reused")")
+    logEvent("Key 2: \(created2 ? "created and saved" : "reused")")
+    logEvent("Distinct ML-DSA-65 public keys: true")
+    logEvent("Existing funding account: \(fundingSender)")
 
     let client = AlgodClient(baseURL: "https://fnet-api.4160.nodely.dev")
     logEvent("Algod: https://fnet-api.4160.nodely.dev")
@@ -42,135 +55,131 @@ private func runDemo() async throws {
     logEvent("Genesis ID: \(params.genesisID)")
     logEvent("Consensus version: \(params.consensusVersion)")
     logEvent("Last round: \(params.lastRound)")
-    logEvent("Suggested fee: \(params.fee) microAlgos/byte; minimum: \(params.minFee) microAlgos")
-    logEvent("Fetching account information...")
-    let account = try await client.accountInformation(address: sender)
 
-    if let authAddr = account.authAddr, authAddr != sender {
-        throw DemoError("Account is rekeyed to \(authAddr), so this key cannot authorize it")
-    }
-
-    let amount: UInt64 = 5_000
-    // FNet meters PQ signature usage; this transaction needs about 1.728 base fees.
-    // Simulation verifies the conservative 2x budget before anything is broadcast.
-    let fee = max(params.minFee * 2, params.fee)
-    let required = amount + fee
-    let available = account.amountWithoutPendingRewards
-    guard available >= account.minBalance, available - account.minBalance >= required else {
-        throw DemoError(
-            "Insufficient spendable balance: \(available) microAlgos, " +
-            "minimum balance \(account.minBalance), required beyond minimum \(required)"
+    // A classic LogicSig escrow must be off the Ed25519 curve on FNet6.
+    // Vary a harmless popped nonce rather than bypassing that check.
+    var escrow: Address?
+    var program = [UInt8]()
+    var usedNonce: UInt64?
+    for candidate in 0..<256 {
+        let nonce = UInt64(candidate)
+        let teal = TwoKeyLsig.teal(
+            publicKey1: publicKey1.rawRepresentation,
+            publicKey2: publicKey2.rawRepresentation,
+            nonce: nonce
         )
-    }
-    logEvent("Balance before: \(available) microAlgos")
-    logEvent("Minimum balance: \(account.minBalance) microAlgos")
-
-    let receiver = sender
-    let firstValid = params.lastRound
-    logEvent("Receiver: \(receiver)")
-    logEvent("Amount: \(amount) microAlgos")
-    logEvent("Fee: \(fee) microAlgos")
-    let transaction = Transaction(
-        header: TransactionHeader(
-            fee: fee,
-            firstValid: firstValid,
-            genesisID: params.genesisID,
-            genesisHash: try Sha512_256Digest(params.genesisHash.bytes),
-            lastValid: firstValid + 1_000,
-            note: Bytes(Array("Secure Enclave ML-DSA-65".utf8)),
-            sender: sender
-        ),
-        fields: .payment(
-            PaymentTxnFields(
-                amount: amount,
-                receiver: receiver
-            ))
-    )
-
-    logEvent("Valid rounds: \(firstValid)...\(transaction.header.lastValid)")
-    let txid = transaction.id()
-    logEvent("Transaction ID: \(txid)")
-
-    let payload = transaction.signingBytes()
-    logEvent("Signing transaction (authentication may be required)...")
-    let signature = try handle.signature(for: Data(payload))
-    let verified = publicKey.isValidSignature(signature, for: Data(payload))
-    guard verified else {
-        throw DemoError("Secure Enclave produced an invalid signature")
-    }
-    logEvent("Signature size: \(signature.count) bytes")
-    logEvent("Signature verified: \(verified)")
-
-    let saltedSignature = SaltedKeySignature(
-        publicKey: Bytes(publicKeyBytes),
-        scheme: Bytes(SigScheme.mlDsa65.bytes),
-        signature: Bytes([UInt8](signature)),
-        salt: UInt64(salt)
-    )
-    guard try saltedSignature.address() == sender else {
-        throw DemoError("Salted signature address does not match the transaction sender")
-    }
-
-    let signedTransaction = SignedTransaction(
-        signature: .saltedKeySig(saltedSignature),
-        transaction: transaction
-    )
-    let encoded = signedTransaction.encode(format: .msgpack)
-    let decoded = try SignedTransaction.decode(encoded, format: .msgpack)
-    guard decoded == signedTransaction else {
-        throw DemoError("Signed transaction did not survive msgpack round-trip")
-    }
-    logEvent("Signed transaction round-trip: true")
-    logEvent("Signed transaction size: \(encoded.count) bytes")
-    logEvent("Simulating on FNet...")
-
-    let simulation = try await client.simulateTransaction(
-        request: SimulateRequest(
-            txnGroups: [SimulateRequestTransactionGroup(txns: [signedTransaction])]
-        )
-    )
-    guard simulation.txnGroups.count == 1 else {
-        throw DemoError("FNet returned \(simulation.txnGroups.count) simulation groups instead of one")
-    }
-    let group = simulation.txnGroups[0]
-    if let failure = group.failureMessage {
-        throw DemoError("FNet simulation failed: \(failure)")
-    }
-    guard group.failedAt.isEmpty else {
-        throw DemoError("FNet simulation failed at transaction path \(group.failedAt)")
-    }
-    for result in group.txnResults where !result.txnResult.poolError.isEmpty {
-        throw DemoError("FNet simulation pool error: \(result.txnResult.poolError)")
-    }
-    logEvent("Simulation: succeeded at round \(simulation.lastRound)")
-    logEvent("Broadcasting signed transaction...")
-
-    let submission = try await client.rawTransaction(rawtxn: encoded)
-    guard submission.txId == txid.description else {
-        throw DemoError("Algod returned transaction ID \(submission.txId), expected \(txid)")
-    }
-    logEvent("Algod submission: accepted")
-    logEvent("Waiting up to 30 seconds for confirmation...")
-
-    var confirmedRound: UInt64?
-    for attempt in 0..<30 {
-        let pending = try await client.pendingTransactionInformation(txid: txid)
-        if !pending.poolError.isEmpty {
-            throw DemoError("FNet rejected the transaction: \(pending.poolError)")
+        if candidate == 0 {
+            logEvent("Compiling two-key TEAL with Algod...")
         }
-        if let round = pending.confirmedRound {
-            confirmedRound = round
+        let compiled = try await client.tealCompile(source: Array(teal.utf8))
+        let candidateProgram = compiled.result.bytes
+        let candidateEscrow = LogicSignature(logic: Bytes(candidateProgram)).programAddress()
+        guard compiled.hash == candidateEscrow.description else {
+            throw DemoError("Algod returned an unexpected program hash")
+        }
+        if candidateEscrow.isOffEd25519Curve {
+            escrow = candidateEscrow
+            program = candidateProgram
+            usedNonce = nonce
             break
         }
-        if attempt < 29 {
-            try await Task.sleep(nanoseconds: 1_000_000_000)
+        logEvent("Program address was on the Ed25519 curve; trying nonce \(nonce + 1)...")
+    }
+    guard let escrow, let usedNonce else {
+        throw DemoError("Could not find an off-curve escrow address after 256 nonces")
+    }
+    logEvent("TEAL version: 14; verify opcode: mldsa_verify MLDSA65 (twice)")
+    logEvent("TEAL nonce: \(usedNonce)")
+    logEvent("Compiled program size: \(program.count) bytes")
+    logEvent("Off-curve escrow address: \(escrow)")
+
+    // Fund only when needed, making retries after a simulation failure inexpensive.
+    let fundingGoal: UInt64 = 200_000
+    let existingEscrow = try await accountIfExists(client, address: escrow)
+    let escrowBalance = existingEscrow?.amountWithoutPendingRewards ?? 0
+    if escrowBalance < fundingGoal {
+        let topUp = fundingGoal - escrowBalance
+        let funder = try await client.accountInformation(address: fundingSender)
+        if let authAddr = funder.authAddr, authAddr != fundingSender {
+            throw DemoError("Funding account is rekeyed to \(authAddr)")
         }
+        let fundingFee = max(params.minFee * 2, params.fee)
+        try requireSpendable(funder, amount: topUp, fee: fundingFee, label: "Funding account")
+        let fundingTransaction = try makePayment(
+            sender: fundingSender,
+            receiver: escrow,
+            amount: topUp,
+            fee: fundingFee,
+            params: params,
+            note: "Fund two-key ML-DSA escrow"
+        )
+        logEvent("Funding escrow with \(topUp) microAlgos...")
+        logEvent("Funding transaction ID: \(fundingTransaction.id())")
+        logEvent("Signing funding transaction with the existing native key...")
+        let funding = try signNative(
+            transaction: fundingTransaction,
+            handle: handle1,
+            publicKeyBytes: publicKeyBytes1,
+            salt: salt
+        )
+        logEvent("Funding signature verified: \(funding.signatures[0].count) bytes")
+        logEvent("Simulating funding transaction...")
+        let simulation = try await simulate(client, prepared: funding)
+        logEvent("Funding simulation succeeded at round \(simulation.lastRound)")
+        logEvent("Broadcasting funding transaction...")
+        try await submit(client, prepared: funding)
+        logEvent("Funding submission accepted; waiting for confirmation...")
+        guard let round = try await waitForConfirmation(client, txid: fundingTransaction.id()) else {
+            throw DemoError("Funding transaction was accepted but not confirmed within 30 seconds")
+        }
+        logEvent("Funding confirmed round: \(round)")
+    } else {
+        logEvent("Escrow already funded with \(escrowBalance) microAlgos; skipping funding")
     }
 
-    if let confirmedRound {
-        logEvent("Confirmed round: \(confirmedRound)")
+    guard let escrowAccount = try await accountIfExists(client, address: escrow) else {
+        throw DemoError("Escrow account does not exist after funding")
+    }
+    let amount: UInt64 = 5_000
+    // Includes the base fee, large program/argument surcharges, and two verify opcodes.
+    // Simulation remains mandatory before the real broadcast.
+    let fee = max(params.minFee * 5, params.fee)
+    try requireSpendable(escrowAccount, amount: amount, fee: fee, label: "Escrow")
+    let transaction = try makePayment(
+        sender: escrow,
+        receiver: escrow,
+        amount: amount,
+        fee: fee,
+        params: params,
+        note: "Two-key ML-DSA LogicSig over TxID"
+    )
+    logEvent("LogicSig self-payment amount: \(amount) microAlgos")
+    logEvent("LogicSig transaction fee budget: \(fee) microAlgos")
+    logEvent("Valid rounds: \(transaction.header.firstValid)...\(transaction.header.lastValid)")
+    logEvent("LogicSig transaction ID: \(transaction.id())")
+
+    logEvent("Signing the raw 32-byte transaction ID with both device keys...")
+    let prepared = try signTwoKey(
+        transaction: transaction,
+        program: program,
+        handle1: handle1,
+        handle2: handle2
+    )
+    logEvent("Both ML-DSA signatures verified locally")
+    logEvent("Signature sizes: \(prepared.signatures.map { $0.count }) bytes")
+    logEvent("LogicSig signature argument bytes: \(prepared.signatures.reduce(0) { $0 + $1.count })")
+    logEvent("Signed transaction size: \(prepared.encoded.count) bytes")
+    logEvent("Simulating two-key LogicSig transaction...")
+    let simulation = try await simulate(client, prepared: prepared)
+    logEvent("LogicSig simulation succeeded at round \(simulation.lastRound)")
+
+    logEvent("Broadcasting two-key LogicSig transaction...")
+    try await submit(client, prepared: prepared)
+    logEvent("LogicSig submission accepted; waiting for confirmation...")
+    if let round = try await waitForConfirmation(client, txid: transaction.id()) {
+        logEvent("LogicSig confirmed round: \(round)")
     } else {
-        logEvent("Confirmation: still pending after 30 seconds")
+        logEvent("LogicSig confirmation: still pending after 30 seconds")
     }
 }
 
