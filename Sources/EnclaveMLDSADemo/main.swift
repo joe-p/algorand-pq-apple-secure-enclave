@@ -53,7 +53,8 @@ private func runDemo() async throws {
     }
     let eccPublicKeys = eccHandles.map { $0.publicKey.rawRepresentation }
     guard Set(mlPublicKeys).count == HybridLsig.keyCount,
-          Set(eccPublicKeys).count == HybridLsig.keyCount else {
+        Set(eccPublicKeys).count == HybridLsig.keyCount
+    else {
         throw DemoError("Public keys within each family must be different")
     }
 
@@ -155,7 +156,8 @@ private func runDemo() async throws {
         logEvent("Broadcasting funding transaction...")
         try await submit(client, prepared: funding)
         logEvent("Funding submission accepted; waiting for confirmation...")
-        guard let round = try await waitForConfirmation(client, txid: fundingTransaction.id()) else {
+        guard let round = try await waitForConfirmation(client, txid: fundingTransaction.id())
+        else {
             throw DemoError("Funding transaction was accepted but not confirmed within 30 seconds")
         }
         logEvent("Funding confirmed round: \(round)")
@@ -177,7 +179,8 @@ private func runDemo() async throws {
         amount: amount,
         fee: fee,
         params: params,
-        note: "Hybrid 2-of-3 ECC + ML-DSA over TxID"
+        note:
+            "Hybrid 2-of-3 ECC + ML-DSA from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave"
     )
     let eccSignerIndices = [1, 2]
     let mlSignerIndices = [1, 2]
