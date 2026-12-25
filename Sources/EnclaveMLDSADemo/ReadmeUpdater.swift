@@ -34,19 +34,34 @@ enum ReadmeUpdater {
         hybridTxid: TransactionId
     ) throws {
         let groupBase64 = Data(groupID.bytes).base64EncodedString()
-        guard let encodedGroup = groupBase64.addingPercentEncoding(
+        guard let loraGroup = groupBase64.addingPercentEncoding(
             withAllowedCharacters: .alphanumerics
         ) else {
-            throw DemoError("Could not URL-encode the group digest")
+            throw DemoError("Could not URL-encode the group digest for Lora")
+        }
+        // AlgoSurf follows path-segment escaping: '/' is escaped, but '+' and '=' stay literal.
+        var algoSurfAllowed = CharacterSet.alphanumerics
+        algoSurfAllowed.insert(charactersIn: "+=")
+        guard let algoSurfGroup = groupBase64.addingPercentEncoding(
+            withAllowedCharacters: algoSurfAllowed
+        ) else {
+            throw DemoError("Could not URL-encode the group digest for AlgoSurf")
         }
 
-        let groupLink = "https://lora.algokit.io/fnet/block/\(round)/group/\(encodedGroup)"
-        let fundingLink = "https://lora.algokit.io/fnet/transaction/\(fundingTxid)"
-        let hybridLink = "https://lora.algokit.io/fnet/transaction/\(hybridTxid)"
+        let algoSurfGroupLink =
+            "https://fnet.algo.surf/group/\(algoSurfGroup)/\(round)/transactions"
+        let loraGroupLink = "https://lora.algokit.io/fnet/block/\(round)/group/\(loraGroup)"
+
+        func transactionLinks(_ txid: TransactionId) -> String {
+            let algoSurf = "https://fnet.algo.surf/transaction/\(txid)"
+            let lora = "https://lora.algokit.io/fnet/transaction/\(txid)"
+            return "[AlgoSurf](\(algoSurf)) | [Lora](\(lora))"
+        }
+
         let links = [
-            "Group: \(groupLink)",
-            "Native ML-DSA-65 Transaction: \(fundingLink)",
-            "2/3 Hybrid P256 and ML-DSA-65 Transaction: \(hybridLink)",
+            "Group: [AlgoSurf](\(algoSurfGroupLink)) | [Lora](\(loraGroupLink))",
+            "Native ML-DSA-65 Transaction: \(transactionLinks(fundingTxid))",
+            "2/3 Hybrid P256 and ML-DSA-65 Transaction: \(transactionLinks(hybridTxid))",
         ].joined(separator: "\n")
 
         var readme = try String(contentsOf: url, encoding: .utf8)
