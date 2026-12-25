@@ -83,25 +83,37 @@ func signNative(
     )
 }
 
-func signTwoKey(
+func signThreshold(
     transaction: Transaction,
     program: [UInt8],
-    handle1: SecureEnclave.MLDSA65.PrivateKey,
-    handle2: SecureEnclave.MLDSA65.PrivateKey
+    publicKeys: [Data],
+    handles: [SecureEnclave.MLDSA65.PrivateKey],
+    signerIndices: [Int]
 ) throws -> PreparedTransaction {
-    // TEAL's txn TxID is the raw 32-byte digest, not its base32 display string.
-    let data = Data(transaction.id().bytes)
-    let signature1 = try handle1.signature(for: data)
-    let signature2 = try handle2.signature(for: data)
-    guard handle1.publicKey.isValidSignature(signature1, for: data),
-          handle2.publicKey.isValidSignature(signature2, for: data) else {
-        throw DemoError("Secure Enclave produced an invalid two-key signature")
+    guard handles.count == ThresholdLsig.keyCount,
+          publicKeys.count == ThresholdLsig.keyCount,
+          signerIndices.count == 2,
+          Set(signerIndices).count == 2,
+          signerIndices.allSatisfy({ handles.indices.contains($0) }) else {
+        throw DemoError("Expected three keys and two distinct signer indices")
     }
 
-    let lsig = TwoKeyLsig.logicSignature(
+    // TEAL's txn TxID is the raw 32-byte digest, not its base32 display string.
+    let data = Data(transaction.id().bytes)
+    var signatures = [Data]()
+    for index in signerIndices {
+        let signature = try handles[index].signature(for: data)
+        guard handles[index].publicKey.isValidSignature(signature, for: data) else {
+            throw DemoError("Secure Enclave produced an invalid threshold signature")
+        }
+        signatures.append(signature)
+    }
+
+    let signerPublicKeys = signerIndices.map { publicKeys[$0] }
+    let lsig = try ThresholdLsig.logicSignature(
         program: program,
-        signature1: signature1,
-        signature2: signature2
+        publicKeys: signerPublicKeys,
+        signatures: signatures
     )
     guard lsig.programAddress() == transaction.header.sender else {
         throw DemoError("LogicSig program address does not match the transaction sender")
@@ -112,7 +124,7 @@ func signTwoKey(
         transaction: transaction,
         signedTransaction: signed,
         encoded: try encodedRoundTrip(signed),
-        signatures: [signature1, signature2]
+        signatures: signatures
     )
 }
 

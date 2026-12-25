@@ -7,6 +7,7 @@ enum EnclaveKeyStore {
     private static let service = "net.joe-p.algorand-apple-mldsa.EnclaveMLDSADemo"
     static let primaryAccount = "SecureEnclave.MLDSA65"
     static let secondaryAccount = "SecureEnclave.MLDSA65.2"
+    static let tertiaryAccount = "SecureEnclave.MLDSA65.3"
 
     static func makeAuthenticationContext() throws -> LAContext {
         let context = LAContext()
