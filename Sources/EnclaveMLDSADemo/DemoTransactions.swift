@@ -16,7 +16,8 @@ func makePayment(
     amount: UInt64,
     fee: UInt64,
     params: TransactionParametersResponse,
-    note: String
+    note: String,
+    closeRemainderTo: Address? = nil
 ) throws -> Transaction {
     let firstValid = params.lastRound
     return Transaction(
@@ -29,7 +30,13 @@ func makePayment(
             note: Bytes(Array(note.utf8)),
             sender: sender
         ),
-        fields: .payment(PaymentTxnFields(amount: amount, receiver: receiver))
+        fields: .payment(
+            PaymentTxnFields(
+                amount: amount,
+                closeRemainderTo: closeRemainderTo,
+                receiver: receiver
+            )
+        )
     )
 }
 

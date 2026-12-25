@@ -122,27 +122,23 @@ private func runDemo() async throws {
     logEvent("Off-curve escrow address: \(escrow)")
 
     let fundingGoal: UInt64 = 200_000
-    guard let escrowAccount = try await accountIfExists(client, address: escrow) else {
-        throw DemoError("Escrow account does not exist")
-    }
-    let escrowBalance = escrowAccount.amountWithoutPendingRewards
+    let existingEscrow = try await accountIfExists(client, address: escrow)
+    let escrowBalance = existingEscrow?.amountWithoutPendingRewards ?? 0
     guard escrowBalance < fundingGoal else {
         throw DemoError("Escrow already meets the funding goal; no atomic funding leg is needed")
     }
     let topUp = fundingGoal - escrowBalance
-    let amount: UInt64 = 5_000
+    let amount: UInt64 = 0
     let fee = max(params.minFee * 5, params.fee)
     let projectedBalance = escrowBalance + topUp
     let required = amount + fee
-    guard projectedBalance >= escrowAccount.minBalance,
-          projectedBalance - escrowAccount.minBalance >= required
-    else {
-        throw DemoError("Atomic funding does not cover the hybrid payment and fee")
-    }
 
     let funder = try await client.accountInformation(address: fundingSender)
     if let authAddr = funder.authAddr, authAddr != fundingSender {
         throw DemoError("Funding account is rekeyed to \(authAddr)")
+    }
+    guard projectedBalance >= required else {
+        throw DemoError("Atomic funding does not cover the escrow close fee")
     }
     let fundingFee = max(params.minFee * 2, params.fee)
     try requireSpendable(funder, amount: topUp, fee: fundingFee, label: "Funding account")
@@ -160,12 +156,13 @@ private func runDemo() async throws {
         ),
         try makePayment(
             sender: escrow,
-            receiver: escrow,
+            receiver: fundingSender,
             amount: amount,
             fee: fee,
             params: params,
             note:
-                "Hybrid 2-of-3 P256 + ML-DSA-65 from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave"
+                "Hybrid 2-of-3 P256 + ML-DSA-65 from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave",
+            closeRemainderTo: fundingSender
         ),
     ]
     let groupID = try Transaction.assignGroup(&transactions)
@@ -176,7 +173,8 @@ private func runDemo() async throws {
     logEvent("Atomic group ID: \(groupID)")
     logEvent("Funding transaction ID: \(fundingTransaction.id())")
     logEvent("Hybrid transaction ID: \(transaction.id())")
-    logEvent("Atomic top-up: \(topUp) microAlgos; hybrid amount: \(amount) microAlgos")
+    logEvent("Atomic top-up: \(topUp) microAlgos; close fee: \(fee) microAlgos")
+    logEvent("Expected close remainder to funder: \(projectedBalance - fee) microAlgos")
     logEvent("Valid rounds: \(transaction.header.firstValid)...\(transaction.header.lastValid)")
 
     logEvent("Signing group-aware funding payload with the existing native key...")
@@ -210,10 +208,10 @@ private func runDemo() async throws {
     logEvent("Total LogicSig argument bytes: \(eccArgumentBytes + mlArgumentBytes)")
     logEvent("Atomic group encoded size: \(group.reduce(0) { $0 + $1.encoded.count }) bytes")
 
-    logEvent("Simulating atomic funding + hybrid group...")
+    logEvent("Simulating atomic funding + escrow close group...")
     let simulation = try await simulateGroup(client, prepared: group)
     logEvent("Atomic group simulation succeeded at round \(simulation.lastRound)")
-    logEvent("Broadcasting atomic group...")
+    logEvent("Broadcasting atomic funding + escrow close group...")
     try await submitGroup(client, prepared: group)
     logEvent("Atomic group accepted; waiting for both confirmations...")
     let rounds = try await waitForGroupConfirmation(
@@ -225,6 +223,31 @@ private func runDemo() async throws {
             throw DemoError("Atomic group transactions confirmed in different rounds")
         }
         logEvent("Atomic group confirmed round: \(hybridRound)")
+        let closeInfo = try await client.pendingTransactionInformation(txid: transaction.id())
+        guard let closingAmount = closeInfo.closingAmount else {
+            throw DemoError("Confirmed close transaction did not report a closing amount")
+        }
+        guard closingAmount == projectedBalance - fee else {
+            throw DemoError("Unexpected close remainder: \(closingAmount) microAlgos")
+        }
+        if let stillOpen = try await accountIfExists(client, address: escrow),
+           stillOpen.amountWithoutPendingRewards != 0 {
+            throw DemoError("Escrow still holds \(stillOpen.amountWithoutPendingRewards) microAlgos after close")
+        }
+        logEvent("Escrow closed with zero balance; returned \(closingAmount) microAlgos to funder")
+        let updatedFunder = try await client.accountInformation(address: fundingSender)
+        logEvent("Funder balance after close: \(updatedFunder.amountWithoutPendingRewards) microAlgos")
+        do {
+            let readmeURL = try ReadmeUpdater.update(
+                groupID: groupID,
+                round: hybridRound,
+                fundingTxid: fundingTransaction.id(),
+                hybridTxid: transaction.id()
+            )
+            logEvent("README links updated: \(readmeURL.path)")
+        } catch {
+            logEvent("WARNING: group confirmed and escrow closed, but README update failed: \(error)")
+        }
         logEvent("Funding transaction ID: \(fundingTransaction.id())")
         logEvent("Hybrid transaction ID: \(transaction.id())")
     } else {

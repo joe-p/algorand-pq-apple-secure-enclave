@@ -6,6 +6,8 @@ This repo demonstrates an n of M scheme where each n is both a P256 (ECC) signat
 
 ## Demo Transaction Group
 
-Group: https://lora.algokit.io/fnet/block/27837372/group/XR0feQleuW1WVz4qkwxPTZP6KBsHu0m2%2FoKb6ljPmRs%3D
-Native ML-DSA-65 Tranaction: https://lora.algokit.io/fnet/transaction/YUOM6RALQMMSYHIL4TYHT3LLAKWM3KT53PUZHT5K55JJY2CNNLEQ
-2/3 Hybrid P256 and ML-DSA-65 Transaction: https://lora.algokit.io/fnet/transaction/MKOV4WBA4IBACS7OJUF2O5BANLK3HOOXWG5UCRZTA7M2WWU7WXQA
+<!-- BEGIN AUTO-GENERATED DEMO LINKS -->
+Group: https://lora.algokit.io/fnet/block/27837573/group/C97HNmKXzo1wpzPUnfEXTGl5mw63U%2FD%2FzDI6dW5RETU%3D
+Native ML-DSA-65 Transaction: https://lora.algokit.io/fnet/transaction/WTSJPFWGXMNMAATXYGXJY3QHSZT4M33VC4KA2W3P5MGS2T2237CQ
+2/3 Hybrid P256 and ML-DSA-65 Transaction: https://lora.algokit.io/fnet/transaction/LO6QJSG5PBXOCAUPOV6BOGI5UU3MM34URQVPQOZDDPL57Q3I2AEQ
+<!-- END AUTO-GENERATED DEMO LINKS -->
