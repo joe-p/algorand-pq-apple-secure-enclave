@@ -122,76 +122,72 @@ private func runDemo() async throws {
     logEvent("Off-curve escrow address: \(escrow)")
 
     let fundingGoal: UInt64 = 200_000
-    let existingEscrow = try await accountIfExists(client, address: escrow)
-    let escrowBalance = existingEscrow?.amountWithoutPendingRewards ?? 0
-    if escrowBalance < fundingGoal {
-        let topUp = fundingGoal - escrowBalance
-        let funder = try await client.accountInformation(address: fundingSender)
-        if let authAddr = funder.authAddr, authAddr != fundingSender {
-            throw DemoError("Funding account is rekeyed to \(authAddr)")
-        }
-        let fundingFee = max(params.minFee * 2, params.fee)
-        try requireSpendable(funder, amount: topUp, fee: fundingFee, label: "Funding account")
-        let fundingTransaction = try makePayment(
+    guard let escrowAccount = try await accountIfExists(client, address: escrow) else {
+        throw DemoError("Escrow account does not exist")
+    }
+    let escrowBalance = escrowAccount.amountWithoutPendingRewards
+    guard escrowBalance < fundingGoal else {
+        throw DemoError("Escrow already meets the funding goal; no atomic funding leg is needed")
+    }
+    let topUp = fundingGoal - escrowBalance
+    let amount: UInt64 = 5_000
+    let fee = max(params.minFee * 5, params.fee)
+    let projectedBalance = escrowBalance + topUp
+    let required = amount + fee
+    guard projectedBalance >= escrowAccount.minBalance,
+          projectedBalance - escrowAccount.minBalance >= required
+    else {
+        throw DemoError("Atomic funding does not cover the hybrid payment and fee")
+    }
+
+    let funder = try await client.accountInformation(address: fundingSender)
+    if let authAddr = funder.authAddr, authAddr != fundingSender {
+        throw DemoError("Funding account is rekeyed to \(authAddr)")
+    }
+    let fundingFee = max(params.minFee * 2, params.fee)
+    try requireSpendable(funder, amount: topUp, fee: fundingFee, label: "Funding account")
+
+    // Build both unsigned transactions before assigning the group or signing either one.
+    var transactions = [
+        try makePayment(
             sender: fundingSender,
             receiver: escrow,
             amount: topUp,
             fee: fundingFee,
             params: params,
-            note: "Fund hybrid ECC + ML-DSA escrow"
-        )
-        logEvent("Funding escrow with \(topUp) microAlgos...")
-        logEvent("Funding transaction ID: \(fundingTransaction.id())")
-        logEvent("Signing funding transaction with the existing native key...")
-        let funding = try signNative(
-            transaction: fundingTransaction,
-            handle: handle1,
-            publicKeyBytes: publicKeyBytes1,
-            salt: salt
-        )
-        logEvent("Funding signature verified: \(funding.signatures[0].count) bytes")
-        logEvent("Simulating funding transaction...")
-        let simulation = try await simulate(client, prepared: funding)
-        logEvent("Funding simulation succeeded at round \(simulation.lastRound)")
-        logEvent("Broadcasting funding transaction...")
-        try await submit(client, prepared: funding)
-        logEvent("Funding submission accepted; waiting for confirmation...")
-        guard let round = try await waitForConfirmation(client, txid: fundingTransaction.id())
-        else {
-            throw DemoError("Funding transaction was accepted but not confirmed within 30 seconds")
-        }
-        logEvent("Funding confirmed round: \(round)")
-    } else {
-        logEvent("Escrow already funded with \(escrowBalance) microAlgos; skipping funding")
-    }
-
-    guard let escrowAccount = try await accountIfExists(client, address: escrow) else {
-        throw DemoError("Escrow account does not exist after funding")
-    }
-    let amount: UInt64 = 5_000
-    // Covers four signature verifications and large-argument surcharges.
-    // Simulation remains mandatory before the real broadcast.
-    let fee = max(params.minFee * 5, params.fee)
-    try requireSpendable(escrowAccount, amount: amount, fee: fee, label: "Escrow")
-    let transaction = try makePayment(
-        sender: escrow,
-        receiver: escrow,
-        amount: amount,
-        fee: fee,
-        params: params,
-        note:
-            "Hybrid 2-of-3 ECC + ML-DSA from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave"
-    )
+            note:
+                "Native ML-DSA-65 from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave"
+        ),
+        try makePayment(
+            sender: escrow,
+            receiver: escrow,
+            amount: amount,
+            fee: fee,
+            params: params,
+            note:
+                "Hybrid 2-of-3 P256 + ML-DSA-65 from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave"
+        ),
+    ]
+    let groupID = try Transaction.assignGroup(&transactions)
+    let fundingTransaction = transactions[0]
+    let transaction = transactions[1]
     let eccSignerIndices = [1, 2]
     let mlSignerIndices = [1, 2]
-    logEvent("Demo ECC signers: participants 2 + 3")
-    logEvent("Demo ML-DSA signers: participants 2 + 3 (pairs may differ)")
-    logEvent("Hybrid self-payment amount: \(amount) microAlgos")
-    logEvent("Hybrid transaction fee budget: \(fee) microAlgos")
-    logEvent("Valid rounds: \(transaction.header.firstValid)...\(transaction.header.lastValid)")
+    logEvent("Atomic group ID: \(groupID)")
+    logEvent("Funding transaction ID: \(fundingTransaction.id())")
     logEvent("Hybrid transaction ID: \(transaction.id())")
+    logEvent("Atomic top-up: \(topUp) microAlgos; hybrid amount: \(amount) microAlgos")
+    logEvent("Valid rounds: \(transaction.header.firstValid)...\(transaction.header.lastValid)")
 
-    logEvent("Signing with two P-256 keys and two ML-DSA keys...")
+    logEvent("Signing group-aware funding payload with the existing native key...")
+    let funding = try signNative(
+        transaction: fundingTransaction,
+        handle: handle1,
+        publicKeyBytes: publicKeyBytes1,
+        salt: salt
+    )
+    logEvent("Funding signature verified: \(funding.signatures[0].count) bytes")
+    logEvent("Signing group-aware raw transaction ID with two P-256 and two ML-DSA keys...")
     let prepared = try signHybrid(
         transaction: transaction,
         program: program,
@@ -202,27 +198,37 @@ private func runDemo() async throws {
         eccSignerIndices: eccSignerIndices,
         mlSignerIndices: mlSignerIndices
     )
+    let group = [funding, prepared]
     let eccArgumentBytes = eccSignerIndices.reduce(0) {
         $0 + eccPublicKeys[$1].count + HybridLsig.eccSignatureSize
     }
     let mlArgumentBytes = mlSignerIndices.reduce(0) {
         $0 + mlPublicKeys[$1].count + HybridLsig.mlSignatureSize
     }
-    logEvent("All four signatures verified locally; ECC signatures are lower-S")
+    logEvent("All group signatures verified locally; ECC signatures are lower-S")
     logEvent("Signature sizes (ECC, ECC, ML-DSA, ML-DSA): \(prepared.signatures.map { $0.count })")
     logEvent("Total LogicSig argument bytes: \(eccArgumentBytes + mlArgumentBytes)")
-    logEvent("Signed transaction size: \(prepared.encoded.count) bytes")
-    logEvent("Simulating hybrid LogicSig transaction...")
-    let simulation = try await simulate(client, prepared: prepared)
-    logEvent("Hybrid simulation succeeded at round \(simulation.lastRound)")
+    logEvent("Atomic group encoded size: \(group.reduce(0) { $0 + $1.encoded.count }) bytes")
 
-    logEvent("Broadcasting hybrid LogicSig transaction...")
-    try await submit(client, prepared: prepared)
-    logEvent("Hybrid submission accepted; waiting for confirmation...")
-    if let round = try await waitForConfirmation(client, txid: transaction.id()) {
-        logEvent("Hybrid LogicSig confirmed round: \(round)")
+    logEvent("Simulating atomic funding + hybrid group...")
+    let simulation = try await simulateGroup(client, prepared: group)
+    logEvent("Atomic group simulation succeeded at round \(simulation.lastRound)")
+    logEvent("Broadcasting atomic group...")
+    try await submitGroup(client, prepared: group)
+    logEvent("Atomic group accepted; waiting for both confirmations...")
+    let rounds = try await waitForGroupConfirmation(
+        client,
+        txids: [fundingTransaction.id(), transaction.id()]
+    )
+    if let fundingRound = rounds[0], let hybridRound = rounds[1] {
+        guard fundingRound == hybridRound else {
+            throw DemoError("Atomic group transactions confirmed in different rounds")
+        }
+        logEvent("Atomic group confirmed round: \(hybridRound)")
+        logEvent("Funding transaction ID: \(fundingTransaction.id())")
+        logEvent("Hybrid transaction ID: \(transaction.id())")
     } else {
-        logEvent("Hybrid confirmation: still pending after 30 seconds")
+        logEvent("Atomic group confirmation pending: \(rounds)")
     }
 }
 

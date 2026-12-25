@@ -215,6 +215,85 @@ func waitForConfirmation(
     return nil
 }
 
+func simulateGroup(
+    _ client: AlgodClient,
+    prepared: [PreparedTransaction]
+) async throws -> SimulateResponse {
+    guard !prepared.isEmpty else {
+        throw DemoError("Cannot simulate an empty transaction group")
+    }
+    let simulation = try await client.simulateTransaction(
+        request: SimulateRequest(
+            txnGroups: [
+                SimulateRequestTransactionGroup(
+                    txns: prepared.map { $0.signedTransaction }
+                ),
+            ]
+        )
+    )
+    guard simulation.txnGroups.count == 1 else {
+        throw DemoError("FNet returned \(simulation.txnGroups.count) simulation groups instead of one")
+    }
+    let group = simulation.txnGroups[0]
+    if let failure = group.failureMessage {
+        throw DemoError("FNet group simulation failed: \(failure)")
+    }
+    guard group.failedAt.isEmpty else {
+        throw DemoError("FNet group simulation failed at transaction path \(group.failedAt)")
+    }
+    for result in group.txnResults where !result.txnResult.poolError.isEmpty {
+        throw DemoError("FNet group simulation pool error: \(result.txnResult.poolError)")
+    }
+    return simulation
+}
+
+func submitGroup(
+    _ client: AlgodClient,
+    prepared: [PreparedTransaction]
+) async throws {
+    guard !prepared.isEmpty else {
+        throw DemoError("Cannot submit an empty transaction group")
+    }
+    // Algod expects a group as consecutive msgpack signed transactions.
+    let encoded = prepared.flatMap { $0.encoded }
+    let submission = try await client.rawTransaction(rawtxn: encoded)
+    let txids = Set(prepared.map { $0.transaction.id().description })
+    guard txids.contains(submission.txId) else {
+        throw DemoError("Algod returned transaction ID \(submission.txId), which is not in the group")
+    }
+}
+
+func waitForGroupConfirmation(
+    _ client: AlgodClient,
+    txids: [TransactionId]
+) async throws -> [UInt64?] {
+    guard !txids.isEmpty else {
+        return []
+    }
+    var rounds = [UInt64?](repeating: nil, count: txids.count)
+    for attempt in 0..<30 {
+        var allConfirmed = true
+        for index in txids.indices where rounds[index] == nil {
+            let pending = try await client.pendingTransactionInformation(txid: txids[index])
+            if !pending.poolError.isEmpty {
+                throw DemoError("FNet rejected transaction \(txids[index]): \(pending.poolError)")
+            }
+            if let round = pending.confirmedRound {
+                rounds[index] = round
+            } else {
+                allConfirmed = false
+            }
+        }
+        if allConfirmed {
+            return rounds
+        }
+        if attempt < 29 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+    return rounds
+}
+
 func accountIfExists(
     _ client: AlgodClient,
     address: Address
