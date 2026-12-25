@@ -1,0 +1,4 @@
+[submodule "algorand-oas3-generator"]
+	path = algorand-oas3-generator
+	url = https://github.com/joe-p/algorand-oas3-generator
+	branch = swift
