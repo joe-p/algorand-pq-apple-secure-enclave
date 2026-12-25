@@ -11,3 +11,17 @@ This repo demonstrates an n of M scheme where each n is both a P256 (ECC) signat
 - Native ML-DSA-65 Transaction: [AlgoSurf](https://fnet.algo.surf/transaction/WTSJPFWGXMNMAATXYGXJY3QHSZT4M33VC4KA2W3P5MGS2T2237CQ) | [Lora](https://lora.algokit.io/fnet/transaction/WTSJPFWGXMNMAATXYGXJY3QHSZT4M33VC4KA2W3P5MGS2T2237CQ)
 - 2/3 Hybrid P256 and ML-DSA-65 Transaction: [AlgoSurf](https://fnet.algo.surf/transaction/LO6QJSG5PBXOCAUPOV6BOGI5UU3MM34URQVPQOZDDPL57Q3I2AEQ) | [Lora](https://lora.algokit.io/fnet/transaction/LO6QJSG5PBXOCAUPOV6BOGI5UU3MM34URQVPQOZDDPL57Q3I2AEQ)
 <!-- END AUTO-GENERATED DEMO LINKS -->
+
+## Swift SDK
+
+This demo uses a Swift SDK that was generated from a few sources:
+
+- REST models are deterministically generated from the go-algorand OAS
+- Protocol models (Transaction, SignedTransaction, etc.) are deterministically generated using the go-algorand structs as the source of truth
+- SDK functionality (address derivation, group ID calculation, etc.) are generated from an agent skill that uses a Rust implementation as the source of truth
+
+This approach should be applicable to most other languages with minimal human intervention
+
+## Other Devices
+
+Apple devices are targeted here because Apple supports ML-DSA keys directly in the enclave. Other devices, such as Android devices, may support ML-DSA signing in the OS, but not yet in the enclave. You can, however, use symmetric encpytion from the enclave to store keys encrypted at rest, but this will expose the key in OS memory when it is decrypted. 
