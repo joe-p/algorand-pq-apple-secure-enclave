@@ -12,10 +12,17 @@ struct DemoError: Error, CustomStringConvertible {
     }
 }
 
+private func logEvent(_ message: String) {
+    print(message)
+    _ = fflush(stdout)
+}
+
 private func runDemo() async throws {
     guard SecureEnclave.isAvailable else {
         throw DemoError("Secure Enclave is not available on this Mac")
     }
+    logEvent("Secure Enclave: available")
+    logEvent("Loading or creating the Keychain key...")
 
     let (handle, created) = try EnclaveKeyStore.loadOrCreate()
     let publicKey = handle.publicKey
@@ -24,9 +31,19 @@ private func runDemo() async throws {
         scheme: .mlDsa65,
         publicKey: publicKeyBytes
     )
+    logEvent("Scheme: \(SigScheme.mlDsa65) (ML-DSA-65)")
+    logEvent("Key: \(created ? "created and saved" : "reused") (Keychain, userPresence)")
+    logEvent("Address: \(sender)")
+    logEvent("Salt: \(salt)")
 
     let client = AlgodClient(baseURL: "https://fnet-api.4160.nodely.dev")
+    logEvent("Algod: https://fnet-api.4160.nodely.dev")
     let params = try await client.transactionParams()
+    logEvent("Genesis ID: \(params.genesisID)")
+    logEvent("Consensus version: \(params.consensusVersion)")
+    logEvent("Last round: \(params.lastRound)")
+    logEvent("Suggested fee: \(params.fee) microAlgos/byte; minimum: \(params.minFee) microAlgos")
+    logEvent("Fetching account information...")
     let account = try await client.accountInformation(address: sender)
 
     if let authAddr = account.authAddr, authAddr != sender {
@@ -45,9 +62,14 @@ private func runDemo() async throws {
             "minimum balance \(account.minBalance), required beyond minimum \(required)"
         )
     }
+    logEvent("Balance before: \(available) microAlgos")
+    logEvent("Minimum balance: \(account.minBalance) microAlgos")
 
     let receiver = sender
     let firstValid = params.lastRound
+    logEvent("Receiver: \(receiver)")
+    logEvent("Amount: \(amount) microAlgos")
+    logEvent("Fee: \(fee) microAlgos")
     let transaction = Transaction(
         header: TransactionHeader(
             fee: fee,
@@ -65,12 +87,19 @@ private func runDemo() async throws {
             ))
     )
 
+    logEvent("Valid rounds: \(firstValid)...\(transaction.header.lastValid)")
+    let txid = transaction.id()
+    logEvent("Transaction ID: \(txid)")
+
     let payload = transaction.signingBytes()
+    logEvent("Signing transaction (authentication may be required)...")
     let signature = try handle.signature(for: Data(payload))
     let verified = publicKey.isValidSignature(signature, for: Data(payload))
     guard verified else {
         throw DemoError("Secure Enclave produced an invalid signature")
     }
+    logEvent("Signature size: \(signature.count) bytes")
+    logEvent("Signature verified: \(verified)")
 
     let saltedSignature = SaltedKeySignature(
         publicKey: Bytes(publicKeyBytes),
@@ -91,6 +120,9 @@ private func runDemo() async throws {
     guard decoded == signedTransaction else {
         throw DemoError("Signed transaction did not survive msgpack round-trip")
     }
+    logEvent("Signed transaction round-trip: true")
+    logEvent("Signed transaction size: \(encoded.count) bytes")
+    logEvent("Simulating on FNet...")
 
     let simulation = try await client.simulateTransaction(
         request: SimulateRequest(
@@ -110,12 +142,15 @@ private func runDemo() async throws {
     for result in group.txnResults where !result.txnResult.poolError.isEmpty {
         throw DemoError("FNet simulation pool error: \(result.txnResult.poolError)")
     }
+    logEvent("Simulation: succeeded at round \(simulation.lastRound)")
+    logEvent("Broadcasting signed transaction...")
 
     let submission = try await client.rawTransaction(rawtxn: encoded)
-    let txid = transaction.id()
     guard submission.txId == txid.description else {
         throw DemoError("Algod returned transaction ID \(submission.txId), expected \(txid)")
     }
+    logEvent("Algod submission: accepted")
+    logEvent("Waiting up to 30 seconds for confirmation...")
 
     var confirmedRound: UInt64?
     for attempt in 0..<30 {
@@ -132,27 +167,11 @@ private func runDemo() async throws {
         }
     }
 
-    print("Scheme: \(SigScheme.mlDsa65) (ML-DSA-65)")
-    print("Key: \(created ? "created and saved" : "reused") (Keychain, userPresence)")
-    print("Address: \(sender)")
-    print("Balance before: \(available) microAlgos")
-    print("Receiver: \(receiver)")
-    print("Amount: \(amount) microAlgos")
-    print("Fee: \(fee) microAlgos")
-    print("Genesis ID: \(params.genesisID)")
-    print("Valid rounds: \(firstValid)...\(transaction.header.lastValid)")
-    print("Salt: \(salt)")
-    print("Transaction ID: \(txid)")
-    print("Signature size: \(signature.count) bytes")
-    print("Signature verified: \(verified)")
-    print("Simulation: succeeded at round \(simulation.lastRound)")
-    print("Algod submission: accepted")
     if let confirmedRound {
-        print("Confirmed round: \(confirmedRound)")
+        logEvent("Confirmed round: \(confirmedRound)")
     } else {
-        print("Confirmation: still pending after 30 seconds")
+        logEvent("Confirmation: still pending after 30 seconds")
     }
-    print("Signed transaction size: \(encoded.count) bytes")
 }
 
 do {
