@@ -18,6 +18,7 @@ let package = Package(
             name: "EnclaveMLDSADemo",
             dependencies: [
                 .product(name: "AlgorandProtocol", package: "snapshot"),
+                .product(name: "AlgorandAlgod", package: "snapshot"),
             ]
         ),
     ]
