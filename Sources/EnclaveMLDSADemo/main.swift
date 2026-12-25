@@ -3,7 +3,7 @@ import CryptoKit
 import Darwin
 import Foundation
 
-private struct DemoError: Error, CustomStringConvertible {
+struct DemoError: Error, CustomStringConvertible {
     let description: String
 
     init(_ description: String) {
@@ -16,7 +16,7 @@ private func runDemo() throws {
         throw DemoError("Secure Enclave is not available on this Mac")
     }
 
-    let handle = try SecureEnclave.MLDSA65.PrivateKey()
+    let (handle, created) = try EnclaveKeyStore.loadOrCreate()
     let publicKey = handle.publicKey
     let publicKeyBytes = [UInt8](publicKey.rawRepresentation)
     let (salt, sender) = try canonicalAddressSalt(
@@ -69,6 +69,7 @@ private func runDemo() throws {
     }
 
     print("Scheme: \(SigScheme.mlDsa65) (ML-DSA-65)")
+    print("Key: \(created ? "created and saved" : "reused") (Keychain, userPresence)")
     print("Address: \(sender)")
     print("Salt: \(salt)")
     print("Transaction ID: \(transaction.id())")
