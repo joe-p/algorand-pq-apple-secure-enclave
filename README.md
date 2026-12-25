@@ -24,4 +24,8 @@ This approach should be applicable to most other languages with minimal human in
 
 ## Other Devices
 
-Apple devices are targeted here because Apple supports ML-DSA keys directly in the enclave. Other devices, such as Android devices, may support ML-DSA signing in the OS, but not yet in the enclave. You can, however, use symmetric encpytion from the enclave to store keys encrypted at rest, but this will expose the key in OS memory when it is decrypted. 
+Apple devices are targeted here because Apple supports ML-DSA keys directly in the enclave. Other devices, such as Android devices, may support ML-DSA signing in the OS, but not yet in the enclave. You can, however, use symmetric encpytion from the enclave to store keys encrypted at rest, but this will expose the key in OS memory when it is decrypted.
+
+## Limitations
+
+Due to the current lsig opcode and arg limits the max threshold is 2. This could be increased if additional transactions are added to the group with data read from note fields, but that hurts the ergonomics of practically using the account with today's ecosystem.

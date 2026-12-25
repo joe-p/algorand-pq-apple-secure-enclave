@@ -5,6 +5,9 @@ import Foundation
 enum HybridLsig {
     static let defaultKeyCount = 3
     static let defaultThreshold = 2
+    // Three ML-DSA-65 signers exceed the 16,000-byte LogicSig argument limit:
+    // 3 * (4 * 32 + 1952 + 3309) = 16,167 bytes.
+    static let maxThreshold = 2
     static let eccPublicKeySize = 64
     static let eccSignatureSize = 64
     static let mlPublicKeySize = 1952
@@ -44,6 +47,12 @@ enum HybridLsig {
         }
         guard threshold > 0, threshold <= keyCount else {
             throw DemoError("Threshold must be between 1 and \(keyCount)")
+        }
+        guard threshold <= maxThreshold else {
+            throw DemoError(
+                "Threshold \(threshold) exceeds the maximum supported \(maxThreshold) " +
+                "ML-DSA-65 signers per LogicSig"
+            )
         }
         guard 2 * threshold <= 255 else {
             throw DemoError("Threshold exceeds available TEAL scratch slots")
@@ -150,8 +159,12 @@ enum HybridLsig {
         mlPublicKeys: [Data],
         mlSignatures: [Data]
     ) throws -> LogicSignature {
-        guard threshold > 0,
-              eccPublicKeys.count == threshold, eccSignatures.count == threshold,
+        guard threshold > 0, threshold <= maxThreshold else {
+            throw DemoError(
+                "Threshold must be between 1 and \(maxThreshold) ML-DSA-65 signers per LogicSig"
+            )
+        }
+        guard eccPublicKeys.count == threshold, eccSignatures.count == threshold,
               mlPublicKeys.count == threshold, mlSignatures.count == threshold else {
             throw DemoError("Hybrid LogicSig requires \(threshold) signatures from each family")
         }

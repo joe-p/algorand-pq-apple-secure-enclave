@@ -138,7 +138,7 @@ func signHybrid(
     mlSignerIndices: [Int]
 ) throws -> PreparedTransaction {
     let keyCount = eccPublicKeys.count
-    guard threshold > 0,
+    guard threshold > 0, threshold <= HybridLsig.maxThreshold,
           eccHandles.count == keyCount,
           mlHandles.count == keyCount,
           mlPublicKeys.count == keyCount,
