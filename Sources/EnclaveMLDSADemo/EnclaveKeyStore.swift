@@ -14,7 +14,11 @@ enum EnclaveKeyStore {
         "SecureEnclave.P256.3",
     ]
 
-    static func makeAuthenticationContext() throws -> LAContext {
+    static func makeAuthenticationContext(skipAuth: Bool) throws -> LAContext? {
+        if skipAuth {
+            return nil
+        }
+
         let context = LAContext()
         context.localizedReason = "Unlock the Algorand demo keys"
         // Prevent cross-run reuse; the same context can still be reused within this run.
@@ -30,10 +34,12 @@ enum EnclaveKeyStore {
 
     static func loadOrCreate(
         account: String,
-        context: LAContext
+        context: LAContext?,
+        skipAuth: Bool = false
     ) throws -> (handle: SecureEnclave.MLDSA65.PrivateKey, created: Bool) {
-        let access = try makeAccessControl()
-        if let savedData = try readKeyData(account: account, context: context) {
+        let access = try makeAccessControl(skipAuth: skipAuth)
+        let storageAccount = storageAccount(account, skipAuth: skipAuth)
+        if let savedData = try readKeyData(account: storageAccount, context: context) {
             let handle = try SecureEnclave.MLDSA65.PrivateKey(
                 dataRepresentation: savedData,
                 authenticationContext: context
@@ -45,16 +51,18 @@ enum EnclaveKeyStore {
             accessControl: access,
             authenticationContext: context
         )
-        try writeKeyData(account: account, handle.dataRepresentation)
+        try writeKeyData(account: storageAccount, handle.dataRepresentation)
         return (handle, true)
     }
 
     static func loadOrCreateP256(
         account: String,
-        context: LAContext
+        context: LAContext?,
+        skipAuth: Bool = false
     ) throws -> (handle: SecureEnclave.P256.Signing.PrivateKey, created: Bool) {
-        let access = try makeAccessControl()
-        if let savedData = try readKeyData(account: account, context: context) {
+        let access = try makeAccessControl(skipAuth: skipAuth)
+        let storageAccount = storageAccount(account, skipAuth: skipAuth)
+        if let savedData = try readKeyData(account: storageAccount, context: context) {
             let handle = try SecureEnclave.P256.Signing.PrivateKey(
                 dataRepresentation: savedData,
                 authenticationContext: context
@@ -67,16 +75,22 @@ enum EnclaveKeyStore {
             accessControl: access,
             authenticationContext: context
         )
-        try writeKeyData(account: account, handle.dataRepresentation)
+        try writeKeyData(account: storageAccount, handle.dataRepresentation)
         return (handle, true)
     }
 
-    private static func makeAccessControl() throws -> SecAccessControl {
+    private static func storageAccount(_ account: String, skipAuth: Bool) -> String {
+        // Keep no-auth test keys separate from keys protected by userPresence.
+        skipAuth ? account + ".skipAuth" : account
+    }
+
+    private static func makeAccessControl(skipAuth: Bool) throws -> SecAccessControl {
         // This accessibility supports these keys on the target Mac; userPresence gates key use.
+        let flags: SecAccessControlCreateFlags = skipAuth ? [.privateKeyUsage] : [.privateKeyUsage, .userPresence]
         guard let access = SecAccessControlCreateWithFlags(
             nil,
             kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            [.privateKeyUsage, .userPresence],
+            flags,
             nil
         ) else {
             throw DemoError("Could not create Secure Enclave access control")
@@ -84,15 +98,17 @@ enum EnclaveKeyStore {
         return access
     }
 
-    private static func readKeyData(account: String, context: LAContext) throws -> Data? {
-        let query: [String: Any] = [
+    private static func readKeyData(account: String, context: LAContext?) throws -> Data? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecReturnData as String: true,
-            kSecUseAuthenticationContext as String: context,
         ]
+        if let context {
+            query[kSecUseAuthenticationContext as String] = context
+        }
 
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)

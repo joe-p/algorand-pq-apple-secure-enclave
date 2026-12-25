@@ -17,25 +17,31 @@ private func logEvent(_ message: String) {
     _ = fflush(stdout)
 }
 
-private func runDemo() async throws {
+private func runDemo(skipAuth: Bool) async throws {
     guard SecureEnclave.isAvailable else {
         throw DemoError("Secure Enclave is not available on this Mac")
     }
     logEvent("Secure Enclave: available")
+    if skipAuth {
+        logEvent("WARNING: --skip-auth enabled; using separate test keys without user-presence checks")
+    }
 
-    let context = try EnclaveKeyStore.makeAuthenticationContext()
+    let context = try EnclaveKeyStore.makeAuthenticationContext(skipAuth: skipAuth)
     logEvent("Loading or creating three ML-DSA keys...")
     let (handle1, created1) = try EnclaveKeyStore.loadOrCreate(
         account: EnclaveKeyStore.primaryAccount,
-        context: context
+        context: context,
+        skipAuth: skipAuth
     )
     let (handle2, created2) = try EnclaveKeyStore.loadOrCreate(
         account: EnclaveKeyStore.secondaryAccount,
-        context: context
+        context: context,
+        skipAuth: skipAuth
     )
     let (handle3, created3) = try EnclaveKeyStore.loadOrCreate(
         account: EnclaveKeyStore.tertiaryAccount,
-        context: context
+        context: context,
+        skipAuth: skipAuth
     )
     let mlHandles = [handle1, handle2, handle3]
     let mlPublicKeys = mlHandles.map { $0.publicKey.rawRepresentation }
@@ -46,7 +52,8 @@ private func runDemo() async throws {
     for account in EnclaveKeyStore.p256Accounts {
         let (handle, created) = try EnclaveKeyStore.loadOrCreateP256(
             account: account,
-            context: context
+            context: context,
+            skipAuth: skipAuth
         )
         eccHandles.append(handle)
         eccCreated.append(created)
@@ -255,8 +262,28 @@ private func runDemo() async throws {
     }
 }
 
+let arguments = Set(CommandLine.arguments.dropFirst())
+if arguments.contains("--help") || arguments.contains("-h") {
+    print(
+        """
+        Usage: EnclaveMLDSADemo [--skip-auth]
+
+        Options:
+          --skip-auth   Use separate Secure Enclave test keys that do not require
+                        Touch ID/password authentication.
+          -h, --help    Show this help message.
+        """
+    )
+    exit(0)
+}
+let knownArguments: Set<String> = ["--skip-auth"]
+if let unknown = arguments.first(where: { !knownArguments.contains($0) }) {
+    FileHandle.standardError.write(Data("Error: Unknown argument: \(unknown)\n".utf8))
+    exit(2)
+}
+
 do {
-    try await runDemo()
+    try await runDemo(skipAuth: arguments.contains("--skip-auth"))
 } catch {
     FileHandle.standardError.write(Data("Error: \(error)\n".utf8))
     exit(1)
