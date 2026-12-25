@@ -8,10 +8,15 @@ enum EnclaveKeyStore {
     static let primaryAccount = "SecureEnclave.MLDSA65"
     static let secondaryAccount = "SecureEnclave.MLDSA65.2"
     static let tertiaryAccount = "SecureEnclave.MLDSA65.3"
+    static let p256Accounts = [
+        "SecureEnclave.P256.1",
+        "SecureEnclave.P256.2",
+        "SecureEnclave.P256.3",
+    ]
 
     static func makeAuthenticationContext() throws -> LAContext {
         let context = LAContext()
-        context.localizedReason = "Unlock the Algorand ML-DSA demo keys"
+        context.localizedReason = "Unlock the Algorand demo keys"
         // Prevent cross-run reuse; the same context can still be reused within this run.
         context.touchIDAuthenticationAllowableReuseDuration = 0
 
@@ -44,8 +49,30 @@ enum EnclaveKeyStore {
         return (handle, true)
     }
 
+    static func loadOrCreateP256(
+        account: String,
+        context: LAContext
+    ) throws -> (handle: SecureEnclave.P256.Signing.PrivateKey, created: Bool) {
+        let access = try makeAccessControl()
+        if let savedData = try readKeyData(account: account, context: context) {
+            let handle = try SecureEnclave.P256.Signing.PrivateKey(
+                dataRepresentation: savedData,
+                authenticationContext: context
+            )
+            return (handle, false)
+        }
+
+        let handle = try SecureEnclave.P256.Signing.PrivateKey(
+            compactRepresentable: true,
+            accessControl: access,
+            authenticationContext: context
+        )
+        try writeKeyData(account: account, handle.dataRepresentation)
+        return (handle, true)
+    }
+
     private static func makeAccessControl() throws -> SecAccessControl {
-        // This accessibility supports MLDSA65 on the target Mac; userPresence gates key use.
+        // This accessibility supports these keys on the target Mac; userPresence gates key use.
         guard let access = SecAccessControlCreateWithFlags(
             nil,
             kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,

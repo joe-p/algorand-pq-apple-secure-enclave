@@ -24,7 +24,7 @@ private func runDemo() async throws {
     logEvent("Secure Enclave: available")
 
     let context = try EnclaveKeyStore.makeAuthenticationContext()
-    logEvent("Loading or creating three device keys...")
+    logEvent("Loading or creating three ML-DSA keys...")
     let (handle1, created1) = try EnclaveKeyStore.loadOrCreate(
         account: EnclaveKeyStore.primaryAccount,
         context: context
@@ -37,26 +37,45 @@ private func runDemo() async throws {
         account: EnclaveKeyStore.tertiaryAccount,
         context: context
     )
-    let handles = [handle1, handle2, handle3]
-    let publicKeys = handles.map { $0.publicKey.rawRepresentation }
-    guard Set(publicKeys).count == ThresholdLsig.keyCount else {
-        throw DemoError("The three device keys must be different")
+    let mlHandles = [handle1, handle2, handle3]
+    let mlPublicKeys = mlHandles.map { $0.publicKey.rawRepresentation }
+
+    logEvent("Loading or creating three P-256 keys...")
+    var eccHandles = [SecureEnclave.P256.Signing.PrivateKey]()
+    var eccCreated = [Bool]()
+    for account in EnclaveKeyStore.p256Accounts {
+        let (handle, created) = try EnclaveKeyStore.loadOrCreateP256(
+            account: account,
+            context: context
+        )
+        eccHandles.append(handle)
+        eccCreated.append(created)
     }
-    let publicKeyBytes1 = [UInt8](publicKeys[0])
+    let eccPublicKeys = eccHandles.map { $0.publicKey.rawRepresentation }
+    guard Set(mlPublicKeys).count == HybridLsig.keyCount,
+          Set(eccPublicKeys).count == HybridLsig.keyCount else {
+        throw DemoError("Public keys within each family must be different")
+    }
+
+    let publicKeyBytes1 = [UInt8](mlPublicKeys[0])
     let (salt, fundingSender) = try canonicalAddressSalt(
         scheme: .mlDsa65,
         publicKey: publicKeyBytes1
     )
-    logEvent("Key 1: \(created1 ? "created and saved" : "reused")")
-    logEvent("Key 2: \(created2 ? "created and saved" : "reused")")
-    logEvent("Key 3: \(created3 ? "created and saved" : "reused")")
-    logEvent("Distinct ML-DSA-65 public keys: 3")
+    logEvent("ML-DSA keys created: \(created1), \(created2), \(created3)")
+    logEvent("P-256 keys created: \(eccCreated)")
+    logEvent("Distinct keys per family: 3 ECC + 3 ML-DSA")
     logEvent("Existing funding account: \(fundingSender)")
 
-    let commitments = try ThresholdLsig.commitments(publicKeys: publicKeys)
-    logEvent("Public-key commitments: SHA256(pk1), SHA256(pk2), SHA256(pk3)")
-    for (index, commitment) in commitments.enumerated() {
-        logEvent("Commitment \(index + 1) (base64): \(commitment.base64EncodedString())")
+    let commitments = try HybridLsig.commitments(
+        eccPublicKeys: eccPublicKeys,
+        mlPublicKeys: mlPublicKeys
+    )
+    for (index, commitment) in commitments.ecc.enumerated() {
+        logEvent("ECC commitment \(index + 1): \(commitment.base64EncodedString())")
+    }
+    for (index, commitment) in commitments.ml.enumerated() {
+        logEvent("ML-DSA commitment \(index + 1): \(commitment.base64EncodedString())")
     }
 
     let client = AlgodClient(baseURL: "https://fnet-api.4160.nodely.dev")
@@ -66,16 +85,18 @@ private func runDemo() async throws {
     logEvent("Consensus version: \(params.consensusVersion)")
     logEvent("Last round: \(params.lastRound)")
 
-    // A classic LogicSig escrow must be off the Ed25519 curve on FNet6.
-    // Vary a harmless popped nonce rather than bypassing that check.
     var escrow: Address?
     var program = [UInt8]()
     var usedNonce: UInt64?
     for candidate in 0..<256 {
         let nonce = UInt64(candidate)
-        let teal = try ThresholdLsig.teal(commitments: commitments, nonce: nonce)
+        let teal = try HybridLsig.teal(
+            eccCommitments: commitments.ecc,
+            mlCommitments: commitments.ml,
+            nonce: nonce
+        )
         if candidate == 0 {
-            logEvent("Compiling 2-of-3 TEAL with Algod...")
+            logEvent("Compiling hybrid 2-of-3 ECC + 2-of-3 ML-DSA TEAL...")
         }
         let compiled = try await client.tealCompile(source: Array(teal.utf8))
         let candidateProgram = compiled.result.bytes
@@ -94,12 +115,11 @@ private func runDemo() async throws {
     guard let escrow, let usedNonce else {
         throw DemoError("Could not find an off-curve escrow address after 256 nonces")
     }
-    logEvent("TEAL version: 14; threshold: 2-of-3")
+    logEvent("TEAL version: 14; independent thresholds: 2-of-3 ECC AND 2-of-3 ML-DSA")
     logEvent("TEAL nonce: \(usedNonce)")
     logEvent("Compiled program size: \(program.count) bytes")
     logEvent("Off-curve escrow address: \(escrow)")
 
-    // Fund only when needed, making retries after a simulation failure inexpensive.
     let fundingGoal: UInt64 = 200_000
     let existingEscrow = try await accountIfExists(client, address: escrow)
     let escrowBalance = existingEscrow?.amountWithoutPendingRewards ?? 0
@@ -117,7 +137,7 @@ private func runDemo() async throws {
             amount: topUp,
             fee: fundingFee,
             params: params,
-            note: "Fund 2-of-3 ML-DSA escrow"
+            note: "Fund hybrid ECC + ML-DSA escrow"
         )
         logEvent("Funding escrow with \(topUp) microAlgos...")
         logEvent("Funding transaction ID: \(fundingTransaction.id())")
@@ -147,7 +167,7 @@ private func runDemo() async throws {
         throw DemoError("Escrow account does not exist after funding")
     }
     let amount: UInt64 = 5_000
-    // Includes the base fee, argument surcharges, and two verify opcodes.
+    // Covers four signature verifications and large-argument surcharges.
     // Simulation remains mandatory before the real broadcast.
     let fee = max(params.minFee * 5, params.fee)
     try requireSpendable(escrowAccount, amount: amount, fee: fee, label: "Escrow")
@@ -157,41 +177,49 @@ private func runDemo() async throws {
         amount: amount,
         fee: fee,
         params: params,
-        note: "2-of-3 ML-DSA LogicSig over TxID"
+        note: "Hybrid 2-of-3 ECC + ML-DSA over TxID"
     )
-    let signerIndices = [1, 2] // Zero-based: device keys 2 and 3.
-    logEvent("Demo signer selection: device keys 2 + 3")
-    logEvent("LogicSig self-payment amount: \(amount) microAlgos")
-    logEvent("LogicSig transaction fee budget: \(fee) microAlgos")
+    let eccSignerIndices = [1, 2]
+    let mlSignerIndices = [1, 2]
+    logEvent("Demo ECC signers: participants 2 + 3")
+    logEvent("Demo ML-DSA signers: participants 2 + 3 (pairs may differ)")
+    logEvent("Hybrid self-payment amount: \(amount) microAlgos")
+    logEvent("Hybrid transaction fee budget: \(fee) microAlgos")
     logEvent("Valid rounds: \(transaction.header.firstValid)...\(transaction.header.lastValid)")
-    logEvent("LogicSig transaction ID: \(transaction.id())")
+    logEvent("Hybrid transaction ID: \(transaction.id())")
 
-    logEvent("Signing the raw 32-byte transaction ID with device keys 2 + 3...")
-    let prepared = try signThreshold(
+    logEvent("Signing with two P-256 keys and two ML-DSA keys...")
+    let prepared = try signHybrid(
         transaction: transaction,
         program: program,
-        publicKeys: publicKeys,
-        handles: handles,
-        signerIndices: signerIndices
+        eccHandles: eccHandles,
+        mlHandles: mlHandles,
+        eccPublicKeys: eccPublicKeys,
+        mlPublicKeys: mlPublicKeys,
+        eccSignerIndices: eccSignerIndices,
+        mlSignerIndices: mlSignerIndices
     )
-    let argumentBytes = signerIndices.reduce(0) { $0 + publicKeys[$1].count }
-        + prepared.signatures.reduce(0) { $0 + $1.count }
-    logEvent("Both threshold signatures verified locally")
-    logEvent("Signature sizes: \(prepared.signatures.map { $0.count }) bytes")
-    logEvent("Signer public keys in args: 2 x \(ThresholdLsig.publicKeySize) bytes")
-    logEvent("Total LogicSig argument bytes: \(argumentBytes)")
+    let eccArgumentBytes = eccSignerIndices.reduce(0) {
+        $0 + eccPublicKeys[$1].count + HybridLsig.eccSignatureSize
+    }
+    let mlArgumentBytes = mlSignerIndices.reduce(0) {
+        $0 + mlPublicKeys[$1].count + HybridLsig.mlSignatureSize
+    }
+    logEvent("All four signatures verified locally; ECC signatures are lower-S")
+    logEvent("Signature sizes (ECC, ECC, ML-DSA, ML-DSA): \(prepared.signatures.map { $0.count })")
+    logEvent("Total LogicSig argument bytes: \(eccArgumentBytes + mlArgumentBytes)")
     logEvent("Signed transaction size: \(prepared.encoded.count) bytes")
-    logEvent("Simulating 2-of-3 LogicSig transaction...")
+    logEvent("Simulating hybrid LogicSig transaction...")
     let simulation = try await simulate(client, prepared: prepared)
-    logEvent("LogicSig simulation succeeded at round \(simulation.lastRound)")
+    logEvent("Hybrid simulation succeeded at round \(simulation.lastRound)")
 
-    logEvent("Broadcasting 2-of-3 LogicSig transaction...")
+    logEvent("Broadcasting hybrid LogicSig transaction...")
     try await submit(client, prepared: prepared)
-    logEvent("LogicSig submission accepted; waiting for confirmation...")
+    logEvent("Hybrid submission accepted; waiting for confirmation...")
     if let round = try await waitForConfirmation(client, txid: transaction.id()) {
-        logEvent("LogicSig confirmed round: \(round)")
+        logEvent("Hybrid LogicSig confirmed round: \(round)")
     } else {
-        logEvent("LogicSig confirmation: still pending after 30 seconds")
+        logEvent("Hybrid confirmation: still pending after 30 seconds")
     }
 }
 

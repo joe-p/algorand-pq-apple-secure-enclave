@@ -83,37 +83,54 @@ func signNative(
     )
 }
 
-func signThreshold(
+func signHybrid(
     transaction: Transaction,
     program: [UInt8],
-    publicKeys: [Data],
-    handles: [SecureEnclave.MLDSA65.PrivateKey],
-    signerIndices: [Int]
+    eccHandles: [SecureEnclave.P256.Signing.PrivateKey],
+    mlHandles: [SecureEnclave.MLDSA65.PrivateKey],
+    eccPublicKeys: [Data],
+    mlPublicKeys: [Data],
+    eccSignerIndices: [Int],
+    mlSignerIndices: [Int]
 ) throws -> PreparedTransaction {
-    guard handles.count == ThresholdLsig.keyCount,
-          publicKeys.count == ThresholdLsig.keyCount,
-          signerIndices.count == 2,
-          Set(signerIndices).count == 2,
-          signerIndices.allSatisfy({ handles.indices.contains($0) }) else {
-        throw DemoError("Expected three keys and two distinct signer indices")
+    guard eccHandles.count == HybridLsig.keyCount,
+          mlHandles.count == HybridLsig.keyCount,
+          eccPublicKeys.count == HybridLsig.keyCount,
+          mlPublicKeys.count == HybridLsig.keyCount,
+          validSignerIndices(eccSignerIndices, keyCount: HybridLsig.keyCount),
+          validSignerIndices(mlSignerIndices, keyCount: HybridLsig.keyCount) else {
+        throw DemoError("Expected three keys per family and two distinct signers per family")
     }
 
-    // TEAL's txn TxID is the raw 32-byte digest, not its base32 display string.
     let data = Data(transaction.id().bytes)
-    var signatures = [Data]()
-    for index in signerIndices {
-        let signature = try handles[index].signature(for: data)
-        guard handles[index].publicKey.isValidSignature(signature, for: data) else {
-            throw DemoError("Secure Enclave produced an invalid threshold signature")
+    var eccSignatures = [Data]()
+    for index in eccSignerIndices {
+        // Apple hashes Data with SHA-256; TEAL performs the same hash before verification.
+        let signature = try eccHandles[index].signature(for: data)
+        let normalized = try P256Signature.normalizedRawRepresentation(of: signature)
+        let reconstructed = try P256.Signing.ECDSASignature(rawRepresentation: normalized)
+        guard eccHandles[index].publicKey.isValidSignature(reconstructed, for: data) else {
+            throw DemoError("Secure Enclave produced an invalid P-256 signature")
         }
-        signatures.append(signature)
+        eccSignatures.append(normalized)
     }
 
-    let signerPublicKeys = signerIndices.map { publicKeys[$0] }
-    let lsig = try ThresholdLsig.logicSignature(
+    var mlSignatures = [Data]()
+    for index in mlSignerIndices {
+        // ML-DSA signs the raw transaction ID directly, matching txn TxID in TEAL.
+        let signature = try mlHandles[index].signature(for: data)
+        guard mlHandles[index].publicKey.isValidSignature(signature, for: data) else {
+            throw DemoError("Secure Enclave produced an invalid ML-DSA signature")
+        }
+        mlSignatures.append(signature)
+    }
+
+    let lsig = try HybridLsig.logicSignature(
         program: program,
-        publicKeys: signerPublicKeys,
-        signatures: signatures
+        eccPublicKeys: eccSignerIndices.map { eccPublicKeys[$0] },
+        eccSignatures: eccSignatures,
+        mlPublicKeys: mlSignerIndices.map { mlPublicKeys[$0] },
+        mlSignatures: mlSignatures
     )
     guard lsig.programAddress() == transaction.header.sender else {
         throw DemoError("LogicSig program address does not match the transaction sender")
@@ -124,8 +141,14 @@ func signThreshold(
         transaction: transaction,
         signedTransaction: signed,
         encoded: try encodedRoundTrip(signed),
-        signatures: signatures
+        signatures: eccSignatures + mlSignatures
     )
+}
+
+private func validSignerIndices(_ indices: [Int], keyCount: Int) -> Bool {
+    indices.count == 2
+        && Set(indices).count == 2
+        && indices.allSatisfy({ (0..<keyCount).contains($0) })
 }
 
 private func encodedRoundTrip(_ signed: SignedTransaction) throws -> [UInt8] {
