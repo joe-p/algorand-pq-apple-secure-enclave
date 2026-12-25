@@ -1,0 +1,5 @@
+# Algorand PQ Hybrid Signing From Apple's Secure Enclave
+
+Algorand v44 consensus will include support for ML-DSA native accounts and an ML-DSA opcode. This repo includes a demo against fnet (which is currently running a preview of consensus v44) that demonstrates signing a transaction with hyrbid ML-DSA-65 and P256 keypairs from Apple's secure ecnalve. *The keys never leave the enclave* meaning it's impossible for a malicious program, even one with full OS access, to exfiltrate the private key. Each signature requires user authentication. In this demo passwords are accepted, but programs can also required biometrics only (touch ID/face ID).
+
+This repo demonstrates an n of M scheme where each n is both a P256 (ECC) signature and a ML-DSA-65 (PQ/Lattice) keypair. Since keys are not recoverable from the enclave, the idea is that a user would register at least two devices as signers. If one is lost or destroyed, they can use Algorand's native rekey capability to rotate to a new contract with one or more new devices registered as signers.
