@@ -40,19 +40,55 @@ func makePayment(
     )
 }
 
-func requireSpendable(
-    _ account: Account,
+func spendableBalance(of account: Account) -> UInt64 {
+    account.amountWithoutPendingRewards >= account.minBalance
+        ? account.amountWithoutPendingRewards - account.minBalance
+        : 0
+}
+
+func hasSpendableBalance(_ account: Account, amount: UInt64, fee: UInt64) -> Bool {
+    spendableBalance(of: account) >= amount + fee
+}
+
+func waitForSpendableBalance(
+    _ client: AlgodClient,
+    address: Address,
     amount: UInt64,
     fee: UInt64,
-    label: String
-) throws {
+    label: String,
+    dispenserURL: String,
+    log: (String) -> Void,
+    pollIntervalSeconds: UInt64 = 5
+) async throws -> Account {
     let required = amount + fee
-    let available = account.amountWithoutPendingRewards
-    guard available >= account.minBalance, available - account.minBalance >= required else {
-        throw DemoError(
-            "\(label) has insufficient spendable balance: \(available) microAlgos, " +
-            "minimum balance \(account.minBalance), required beyond minimum \(required)"
-        )
+
+    func fetchAccount() async throws -> Account? {
+        let account = try await accountIfExists(client, address: address)
+        if let authAddr = account?.authAddr, authAddr != address {
+            throw DemoError("\(label) is rekeyed to \(authAddr)")
+        }
+        return account
+    }
+
+    var account = try await fetchAccount()
+    if let account, hasSpendableBalance(account, amount: amount, fee: fee) {
+        return account
+    }
+
+    let available = account.map(spendableBalance) ?? 0
+    log(
+        "\(label) \(address) has \(available) spendable microAlgos; " +
+        "requires \(required) to cover \(amount) + \(fee) fee"
+    )
+    log("Fund the account at \(dispenserURL); waiting for it to be funded...")
+
+    while true {
+        try await Task.sleep(nanoseconds: pollIntervalSeconds * 1_000_000_000)
+        account = try await fetchAccount()
+        if let account, hasSpendableBalance(account, amount: amount, fee: fee) {
+            log("\(label) funded: \(spendableBalance(of: account)) spendable microAlgos")
+            return account
+        }
     }
 }
 

@@ -7,9 +7,9 @@ This repo demonstrates an n of M scheme where each n is both a P256 (ECC) signat
 ## Demo Transaction Group
 
 <!-- BEGIN AUTO-GENERATED DEMO LINKS -->
-- Group: [AlgoSurf](https://fnet.algo.surf/group/C97HNmKXzo1wpzPUnfEXTGl5mw63U%2FD%2FzDI6dW5RETU=/27837573/transactions) | [Lora](https://lora.algokit.io/fnet/block/27837573/group/C97HNmKXzo1wpzPUnfEXTGl5mw63U%2FD%2FzDI6dW5RETU%3D)
-- Native ML-DSA-65 Transaction: [AlgoSurf](https://fnet.algo.surf/transaction/WTSJPFWGXMNMAATXYGXJY3QHSZT4M33VC4KA2W3P5MGS2T2237CQ) | [Lora](https://lora.algokit.io/fnet/transaction/WTSJPFWGXMNMAATXYGXJY3QHSZT4M33VC4KA2W3P5MGS2T2237CQ)
-- 2/3 Hybrid P256 and ML-DSA-65 Transaction: [AlgoSurf](https://fnet.algo.surf/transaction/LO6QJSG5PBXOCAUPOV6BOGI5UU3MM34URQVPQOZDDPL57Q3I2AEQ) | [Lora](https://lora.algokit.io/fnet/transaction/LO6QJSG5PBXOCAUPOV6BOGI5UU3MM34URQVPQOZDDPL57Q3I2AEQ)
+- Group: [AlgoSurf](https://fnet.algo.surf/group/IkQ12rITkXBn1Yt6Se%2FcwfgDReA2dvlG4KWdHiO1aDU=/27838921/transactions) | [Lora](https://lora.algokit.io/fnet/block/27838921/group/IkQ12rITkXBn1Yt6Se%2FcwfgDReA2dvlG4KWdHiO1aDU%3D)
+- Native ML-DSA-65 Transaction: [AlgoSurf](https://fnet.algo.surf/transaction/VK2YGPWCBAWNX6NFILWCNMAUHBEZAIKPCWXUMKQTYRH6W2UJDDWA) | [Lora](https://lora.algokit.io/fnet/transaction/VK2YGPWCBAWNX6NFILWCNMAUHBEZAIKPCWXUMKQTYRH6W2UJDDWA)
+- 2/3 Hybrid P256 and ML-DSA-65 Transaction: [AlgoSurf](https://fnet.algo.surf/transaction/DXNXDD4EAPRBCLHMPSJZWAGVQL7XDAD7OIWXIEJWHC7AI4H3HMGA) | [Lora](https://lora.algokit.io/fnet/transaction/DXNXDD4EAPRBCLHMPSJZWAGVQL7XDAD7OIWXIEJWHC7AI4H3HMGA)
 <!-- END AUTO-GENERATED DEMO LINKS -->
 
 ## Swift SDK

@@ -140,15 +140,19 @@ private func runDemo(skipAuth: Bool) async throws {
     let projectedBalance = escrowBalance + topUp
     let required = amount + fee
 
-    let funder = try await client.accountInformation(address: fundingSender)
-    if let authAddr = funder.authAddr, authAddr != fundingSender {
-        throw DemoError("Funding account is rekeyed to \(authAddr)")
-    }
     guard projectedBalance >= required else {
         throw DemoError("Atomic funding does not cover the escrow close fee")
     }
     let fundingFee = max(params.minFee * 2, params.fee)
-    try requireSpendable(funder, amount: topUp, fee: fundingFee, label: "Funding account")
+    _ = try await waitForSpendableBalance(
+        client,
+        address: fundingSender,
+        amount: topUp,
+        fee: fundingFee,
+        label: "Funding account",
+        dispenserURL: "https://fnet-dispenser.algorand.tech/",
+        log: logEvent
+    )
 
     // Build both unsigned transactions before assigning the group or signing either one.
     var transactions = [

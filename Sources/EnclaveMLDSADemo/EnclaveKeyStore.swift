@@ -39,7 +39,10 @@ enum EnclaveKeyStore {
     ) throws -> (handle: SecureEnclave.MLDSA65.PrivateKey, created: Bool) {
         let access = try makeAccessControl(skipAuth: skipAuth)
         let storageAccount = storageAccount(account, skipAuth: skipAuth)
-        if let savedData = try readKeyData(account: storageAccount, context: context) {
+        let savedData = try skipAuth
+            ? readKeyFile(account: storageAccount)
+            : readKeyData(account: storageAccount, context: context)
+        if let savedData {
             let handle = try SecureEnclave.MLDSA65.PrivateKey(
                 dataRepresentation: savedData,
                 authenticationContext: context
@@ -51,7 +54,11 @@ enum EnclaveKeyStore {
             accessControl: access,
             authenticationContext: context
         )
-        try writeKeyData(account: storageAccount, handle.dataRepresentation)
+        if skipAuth {
+            try writeKeyFile(account: storageAccount, handle.dataRepresentation)
+        } else {
+            try writeKeyData(account: storageAccount, handle.dataRepresentation)
+        }
         return (handle, true)
     }
 
@@ -62,7 +69,10 @@ enum EnclaveKeyStore {
     ) throws -> (handle: SecureEnclave.P256.Signing.PrivateKey, created: Bool) {
         let access = try makeAccessControl(skipAuth: skipAuth)
         let storageAccount = storageAccount(account, skipAuth: skipAuth)
-        if let savedData = try readKeyData(account: storageAccount, context: context) {
+        let savedData = try skipAuth
+            ? readKeyFile(account: storageAccount)
+            : readKeyData(account: storageAccount, context: context)
+        if let savedData {
             let handle = try SecureEnclave.P256.Signing.PrivateKey(
                 dataRepresentation: savedData,
                 authenticationContext: context
@@ -75,7 +85,11 @@ enum EnclaveKeyStore {
             accessControl: access,
             authenticationContext: context
         )
-        try writeKeyData(account: storageAccount, handle.dataRepresentation)
+        if skipAuth {
+            try writeKeyFile(account: storageAccount, handle.dataRepresentation)
+        } else {
+            try writeKeyData(account: storageAccount, handle.dataRepresentation)
+        }
         return (handle, true)
     }
 
@@ -122,6 +136,38 @@ enum EnclaveKeyStore {
             throw DemoError("Keychain returned invalid data for the demo key")
         }
         return data
+    }
+
+    private static func skipAuthKeyURL(account: String) throws -> URL {
+        let base = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let directory = base.appendingPathComponent("EnclaveMLDSADemo", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        return directory.appendingPathComponent("\(account).key")
+    }
+
+    private static func readKeyFile(account: String) throws -> Data? {
+        let url = try skipAuthKeyURL(account: account)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return try Data(contentsOf: url)
+    }
+
+    private static func writeKeyFile(account: String, _ data: Data) throws {
+        // The Secure Enclave key blob is already encrypted and unusable off this Mac.
+        // Storing it in a file avoids Keychain ACL prompts for the no-auth test keys.
+        let url = try skipAuthKeyURL(account: account)
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     private static func writeKeyData(account: String, _ data: Data) throws {
