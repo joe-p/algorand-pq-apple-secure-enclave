@@ -26,8 +26,10 @@ private func runDemo(skipAuth: Bool) async throws {
         logEvent("WARNING: --skip-auth enabled; using separate test keys without user-presence checks")
     }
 
+    let keyCount = HybridLsig.defaultKeyCount
+    let threshold = HybridLsig.defaultThreshold
     let context = try EnclaveKeyStore.makeAuthenticationContext(skipAuth: skipAuth)
-    logEvent("Loading or creating three ML-DSA keys...")
+    logEvent("Loading or creating \(keyCount) ML-DSA keys...")
     let (handle1, created1) = try EnclaveKeyStore.loadOrCreate(
         account: EnclaveKeyStore.primaryAccount,
         context: context,
@@ -46,7 +48,7 @@ private func runDemo(skipAuth: Bool) async throws {
     let mlHandles = [handle1, handle2, handle3]
     let mlPublicKeys = mlHandles.map { $0.publicKey.rawRepresentation }
 
-    logEvent("Loading or creating three P-256 keys...")
+    logEvent("Loading or creating \(keyCount) P-256 keys...")
     var eccHandles = [SecureEnclave.P256.Signing.PrivateKey]()
     var eccCreated = [Bool]()
     for account in EnclaveKeyStore.p256Accounts {
@@ -59,8 +61,8 @@ private func runDemo(skipAuth: Bool) async throws {
         eccCreated.append(created)
     }
     let eccPublicKeys = eccHandles.map { $0.publicKey.rawRepresentation }
-    guard Set(mlPublicKeys).count == HybridLsig.keyCount,
-        Set(eccPublicKeys).count == HybridLsig.keyCount
+    guard mlPublicKeys.count == keyCount, eccPublicKeys.count == keyCount,
+        Set(mlPublicKeys).count == keyCount, Set(eccPublicKeys).count == keyCount
     else {
         throw DemoError("Public keys within each family must be different")
     }
@@ -72,7 +74,7 @@ private func runDemo(skipAuth: Bool) async throws {
     )
     logEvent("ML-DSA keys created: \(created1), \(created2), \(created3)")
     logEvent("P-256 keys created: \(eccCreated)")
-    logEvent("Distinct keys per family: 3 ECC + 3 ML-DSA")
+    logEvent("Distinct keys per family: \(keyCount) ECC + \(keyCount) ML-DSA")
     logEvent("Existing funding account: \(fundingSender)")
 
     let commitments = try HybridLsig.commitments(
@@ -101,10 +103,11 @@ private func runDemo(skipAuth: Bool) async throws {
         let teal = try HybridLsig.teal(
             eccCommitments: commitments.ecc,
             mlCommitments: commitments.ml,
+            threshold: threshold,
             nonce: nonce
         )
         if candidate == 0 {
-            logEvent("Compiling hybrid 2-of-3 ECC + 2-of-3 ML-DSA TEAL...")
+            logEvent("Compiling hybrid \(threshold)-of-\(keyCount) ECC + \(threshold)-of-\(keyCount) ML-DSA TEAL...")
         }
         let compiled = try await client.tealCompile(source: Array(teal.utf8))
         let candidateProgram = compiled.result.bytes
@@ -123,7 +126,7 @@ private func runDemo(skipAuth: Bool) async throws {
     guard let escrow, let usedNonce else {
         throw DemoError("Could not find an off-curve escrow address after 256 nonces")
     }
-    logEvent("TEAL version: 14; independent thresholds: 2-of-3 ECC AND 2-of-3 ML-DSA")
+    logEvent("TEAL version: 14; independent thresholds: \(threshold)-of-\(keyCount) ECC AND \(threshold)-of-\(keyCount) ML-DSA")
     logEvent("TEAL nonce: \(usedNonce)")
     logEvent("Compiled program size: \(program.count) bytes")
     logEvent("Off-curve escrow address: \(escrow)")
@@ -172,15 +175,15 @@ private func runDemo(skipAuth: Bool) async throws {
             fee: fee,
             params: params,
             note:
-                "Hybrid 2-of-3 P256 + ML-DSA-65 from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave",
+                "Hybrid \(threshold)-of-\(keyCount) P256 + ML-DSA-65 from Apple's Secure Enclave | https://github.com/joe-p/algorand-pq-apple-secure-enclave",
             closeRemainderTo: fundingSender
         ),
     ]
     let groupID = try Transaction.assignGroup(&transactions)
     let fundingTransaction = transactions[0]
     let transaction = transactions[1]
-    let eccSignerIndices = [1, 2]
-    let mlSignerIndices = [1, 2]
+    let eccSignerIndices = Array((keyCount - threshold)..<keyCount)
+    let mlSignerIndices = Array((keyCount - threshold)..<keyCount)
     logEvent("Atomic group ID: \(groupID)")
     logEvent("Funding transaction ID: \(fundingTransaction.id())")
     logEvent("Hybrid transaction ID: \(transaction.id())")
@@ -200,6 +203,7 @@ private func runDemo(skipAuth: Bool) async throws {
     let prepared = try signHybrid(
         transaction: transaction,
         program: program,
+        threshold: threshold,
         eccHandles: eccHandles,
         mlHandles: mlHandles,
         eccPublicKeys: eccPublicKeys,

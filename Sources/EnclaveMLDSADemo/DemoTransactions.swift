@@ -129,6 +129,7 @@ func signNative(
 func signHybrid(
     transaction: Transaction,
     program: [UInt8],
+    threshold: Int,
     eccHandles: [SecureEnclave.P256.Signing.PrivateKey],
     mlHandles: [SecureEnclave.MLDSA65.PrivateKey],
     eccPublicKeys: [Data],
@@ -136,13 +137,16 @@ func signHybrid(
     eccSignerIndices: [Int],
     mlSignerIndices: [Int]
 ) throws -> PreparedTransaction {
-    guard eccHandles.count == HybridLsig.keyCount,
-          mlHandles.count == HybridLsig.keyCount,
-          eccPublicKeys.count == HybridLsig.keyCount,
-          mlPublicKeys.count == HybridLsig.keyCount,
-          validSignerIndices(eccSignerIndices, keyCount: HybridLsig.keyCount),
-          validSignerIndices(mlSignerIndices, keyCount: HybridLsig.keyCount) else {
-        throw DemoError("Expected three keys per family and two distinct signers per family")
+    let keyCount = eccPublicKeys.count
+    guard threshold > 0,
+          eccHandles.count == keyCount,
+          mlHandles.count == keyCount,
+          mlPublicKeys.count == keyCount,
+          validSignerIndices(eccSignerIndices, keyCount: keyCount, threshold: threshold),
+          validSignerIndices(mlSignerIndices, keyCount: keyCount, threshold: threshold) else {
+        throw DemoError(
+            "Expected \(keyCount) keys per family and \(threshold) distinct signers per family"
+        )
     }
 
     let data = Data(transaction.id().bytes)
@@ -170,6 +174,7 @@ func signHybrid(
 
     let lsig = try HybridLsig.logicSignature(
         program: program,
+        threshold: threshold,
         eccPublicKeys: eccSignerIndices.map { eccPublicKeys[$0] },
         eccSignatures: eccSignatures,
         mlPublicKeys: mlSignerIndices.map { mlPublicKeys[$0] },
@@ -188,9 +193,9 @@ func signHybrid(
     )
 }
 
-private func validSignerIndices(_ indices: [Int], keyCount: Int) -> Bool {
-    indices.count == 2
-        && Set(indices).count == 2
+private func validSignerIndices(_ indices: [Int], keyCount: Int, threshold: Int) -> Bool {
+    indices.count == threshold
+        && Set(indices).count == threshold
         && indices.allSatisfy({ (0..<keyCount).contains($0) })
 }
 
