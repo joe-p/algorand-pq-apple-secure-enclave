@@ -59,9 +59,9 @@ enum ReadmeUpdater {
         }
 
         let links = [
-            "Group: [AlgoSurf](\(algoSurfGroupLink)) | [Lora](\(loraGroupLink))",
-            "Native ML-DSA-65 Transaction: \(transactionLinks(fundingTxid))",
-            "2/3 Hybrid P256 and ML-DSA-65 Transaction: \(transactionLinks(hybridTxid))",
+            "- Group: [AlgoSurf](\(algoSurfGroupLink)) | [Lora](\(loraGroupLink))",
+            "- Native ML-DSA-65 Transaction: \(transactionLinks(fundingTxid))",
+            "- 2/3 Hybrid P256 and ML-DSA-65 Transaction: \(transactionLinks(hybridTxid))",
         ].joined(separator: "\n")
 
         var readme = try String(contentsOf: url, encoding: .utf8)
